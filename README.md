@@ -39,28 +39,37 @@
 화면은 작업 흐름 노드하고만 주고받고, 작업 흐름 노드가 비전과 모션을 부릅니다. 예외는 화면 E-STOP 하나로, 이것만 화면이 모션 노드를 직접 부릅니다.
 
 ```mermaid
-flowchart LR
+flowchart TB
     UI["🖥️ 관리자 화면<br/>kitting_dashboard"]
-    TM["🧠 kitting_task_manager<br/>주문 검사 · 순서 계획<br/>행동 트리 · 재시도 판단<br/>재고 · 보고서"]
+    TM["🧠 kitting_task_manager<br/>주문 검사 · 순서 계획 · 행동 트리<br/>재시도 판단 · 재고 · 보고서"]
     VIS["kitting_vision<br/>손목 카메라"]
     MOT["kitting_motion<br/>FR5 · 그리퍼"]
     REC["kitting_recorder<br/>SQLite · 보고서"]
-    FAKE["kitting_fake<br/>가짜 비전 · 가짜 모션<br/>오류 주입"]
+    FAKE["kitting_fake<br/>가짜 모드에서 비전·모션 자리를 대신함<br/>오류 주입"]
 
-    UI -- "/order/submit<br/>/operator/command<br/>/inventory/request_scan" --> TM
-    TM -- "/task/state · /task/prompt<br/>/task/event · /inventory/state" --> UI
-    TM -- "서비스 5종<br/>블록 찾기 · 재고 · 상자 · 검사 · 보정" --> VIS
-    TM -- "액션 3종 GoPose · Pick · Place<br/>서비스 3종" --> MOT
-    MOT -- "/robot/status 10 Hz" --> TM
-    TM -- "/task/order_report" --> REC
-    UI == "화면 E-STOP (직접)" ==> MOT
-    FAKE -. "가짜 모드에서<br/>비전·모션 자리를 대신함" .-> TM
+    UI -- "주문 · 버튼" --> TM
+    TM -- "상태 · 버튼 창 · 재고" --> UI
+    TM -- "서비스 5종" --> VIS
+    TM -- "액션 3종 · 서비스 3종" --> MOT
+    TM -- "주문 보고서" --> REC
+    UI == "화면 E-STOP" ==> MOT
+    VIS -.- FAKE
+    MOT -.- FAKE
 
     style TM fill:#E3EBFD,stroke:#1D4ED8,color:#1F2937
     style FAKE fill:#E3EBFD,stroke:#1D4ED8,color:#1F2937
 ```
 
 <sub>파란색이 본인 담당 패키지입니다.</sub>
+
+| 방향 | 인터페이스 |
+| :--- | :--- |
+| 화면 → 작업 흐름 | 서비스 `/order/submit`, `/operator/command`, `/inventory/request_scan` |
+| 작업 흐름 → 화면 | 토픽 `/task/state`, `/task/prompt`, `/task/event`, `/inventory/state` |
+| 작업 흐름 → 비전 | 서비스 5종 (보정 점검, 블록 찾기, 재고 세기, 상자 찾기, 상자 검사) |
+| 작업 흐름 → 모션 | 액션 3종 (GoPose, Pick, Place), 서비스 3종 (도달 확인, 그리퍼 상태, 정지 해제) |
+| 모션 → 작업 흐름 | 토픽 `/robot/status` (10 Hz) |
+| 작업 흐름 → 기록 | 토픽 `/task/order_report` |
 
 상태(`/task/state`), 버튼 창(`/task/prompt`), 재고(`/inventory/state`)는 **reliable + transient local(depth 1)** 로 발행했습니다. 화면이 나중에 켜지거나 새로 고쳐져도 마지막 상태를 바로 받습니다.
 
@@ -99,18 +108,23 @@ kitting_task_manager/
 구멍 하나를 채우는 트리는 여섯 단계입니다. 집은 뒤에 자리를 다시 보고, 옮기는 중간에 그리퍼 간격을 확인하고, 넣은 직후에 구멍을 다시 봅니다.
 
 ```mermaid
-flowchart LR
-    A["자리 관찰<br/>DetectBlock"] --> B["집기<br/>Pick"]
-    B --> C["자리 다시 보기<br/>개수 변화 확인"]
-    C --> D["이송 중 확인<br/>그리퍼 간격"]
-    D --> E["구멍에 넣기<br/>Place"]
-    E --> F["끼운 직후 확인<br/>InspectBox"]
-    F -- "합격" --> G(["다음 구멍"])
-    F -- "실패 코드" --> H{"policy.decide"}
-    H -- "1xx · 시도 남음<br/>규칙이 정한 단계부터" --> A
-    H -- "2xx · 시도 소진" --> I["정지 · 관리자 버튼"]
-    H -- "3xx" --> J["보충 대기"]
+flowchart TB
+    subgraph S1[" "]
+        direction LR
+        A["① 자리 관찰<br/>DetectBlock"] --> B["② 집기<br/>Pick"] --> C["③ 자리 다시 보기<br/>개수 변화 확인"]
+    end
+    subgraph S2[" "]
+        direction LR
+        D["④ 이송 중 확인<br/>그리퍼 간격"] --> E["⑤ 구멍에 넣기<br/>Place"] --> F["⑥ 끼운 직후 확인<br/>InspectBox"]
+    end
+    S1 --> S2
+    S2 -- "합격" --> G(["다음 구멍"])
+
+    style S1 fill:transparent,stroke:#9CA3AF
+    style S2 fill:transparent,stroke:#9CA3AF
 ```
+
+어느 단계에서든 실패하면 그 결과 코드를 `policy.decide` 에 넘겨, 다시 시도할지 멈출지 보충을 기다릴지를 정합니다(3번).
 
 노드가 단일 스레드라서, 콜백 안에서 응답을 기다리면 tick 과 다른 콜백이 모두 멈춥니다. 그래서 트리의 잎은 `call_async` / `send_goal_async` 로 보내기만 하고, 응답이 올 때까지 `RUNNING` 을 돌려줍니다. 시간 제한도 잎이 스스로 세고, 넘으면 액션은 취소를 요청한 뒤 206(응답 없음)으로 끝냅니다.
 
