@@ -41,11 +41,11 @@
 ```mermaid
 flowchart TB
     UI["🖥️ 관리자 화면<br/>kitting_dashboard"]
-    TM["🧠 kitting_task_manager<br/>주문 검사 · 순서 계획 · 행동 트리<br/>재시도 판단 · 재고 · 보고서"]
+    TM["🧠 kitting_task_manager<br/>주문 검사 · 순서 계획<br/>행동 트리 · 재시도 판단<br/>재고 · 보고서"]
     VIS["kitting_vision<br/>손목 카메라"]
     MOT["kitting_motion<br/>FR5 · 그리퍼"]
     REC["kitting_recorder<br/>SQLite · 보고서"]
-    FAKE["kitting_fake<br/>가짜 모드에서 비전·모션 자리를 대신함<br/>오류 주입"]
+    FAKE["kitting_fake<br/>가짜 비전 · 가짜 모션<br/>오류 주입"]
 
     UI -- "주문 · 버튼" --> TM
     TM -- "상태 · 버튼 창 · 재고" --> UI
@@ -60,7 +60,7 @@ flowchart TB
     style FAKE fill:#E3EBFD,stroke:#1D4ED8,color:#1F2937
 ```
 
-<sub>파란색이 본인 담당 패키지입니다.</sub>
+<sub>파란색이 본인 담당 패키지입니다. 점선은 가짜 모드에서 kitting_fake 가 비전·모션 자리를 대신한다는 뜻입니다.</sub>
 
 | 방향 | 인터페이스 |
 | :--- | :--- |
